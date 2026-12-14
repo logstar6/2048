@@ -75,18 +75,22 @@ button:disabled{opacity:.35}
 #overlay p{font-size:calc(var(--bw)*.11);font-weight:800;margin:0 0 22px}
 #ovBtns{display:flex;gap:8px}
 @keyframes fade{from{opacity:0}to{opacity:1}}
-.hint{font-size:14px;margin:14px 2px 0;opacity:.75;line-height:1.4}
+.hint{font-size:14px;margin:14px 2px 0;opacity:.75;line-height:1.4;transition:opacity 1.2s ease,visibility 0s linear 0s}
+.hint.gone{opacity:0;visibility:hidden;transition:opacity 1.2s ease,visibility 0s linear 1.2s}
+*{touch-action:none}
+.sheet,.sheet *{touch-action:pan-y}
 #lb{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center}
 #lb.show{display:flex}
 .sheet{background:var(--bg2);color:var(--fg);width:min(92vw,420px);max-height:82vh;overflow:auto;border-radius:14px;padding:18px 16px 14px;touch-action:pan-y;box-sizing:border-box}
 .sheet h2{margin:0 0 4px;font-size:22px}
 .sub{font-size:13px;opacity:.75;margin:0 0 12px}
-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:15px}
-td,th{padding:7px 4px;text-align:left}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:14px}
+td,th{padding:7px 3px;text-align:left}
+td.c,th.c{text-align:center}
 th{font-size:11px;letter-spacing:.5px;opacity:.65}
 tr+tr td{border-top:1px solid rgba(128,128,128,.18)}
 td.n{opacity:.6;width:22px}
-.chip{display:inline-block;min-width:44px;text-align:center;padding:4px 6px;border-radius:5px;font-weight:800;background:var(--tb);color:var(--tf)}
+.chip{display:inline-block;min-width:40px;text-align:center;padding:4px 6px;border-radius:5px;font-weight:800;background:var(--tb);color:var(--tf)}
 .cur{font-size:11px;font-weight:700;opacity:.8;margin-left:4px}
 .empty{text-align:center;opacity:.6;padding:24px 0}
 .row{display:flex;gap:8px;margin-top:14px}
@@ -112,7 +116,7 @@ td.n{opacity:.6;width:22px}
     <div id="tiles"></div>
     <div id="overlay"><p id="ovMsg"></p><div id="ovBtns"></div></div>
   </div>
-  <p class="hint"><b>How to play:</b> swipe to move the tiles. When two tiles with the same number touch, they merge into one. Get to the <b>2048 tile!</b></p>
+  <p class="hint" id="hint"><b>How to play:</b> swipe to move the tiles. When two tiles with the same number touch, they merge into one. Get to the <b>2048 tile!</b></p>
 </div>
 <div id="lb"><div class="sheet">
   <h2>🏆 Highest Tiles</h2>
@@ -130,7 +134,11 @@ const tilesEl=$('tiles'), scoreEl=$('score'), bestEl=$('best'), scoreBox=$('scor
 const load=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}};
 const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
 
-let grid, score=0, won=false, keep=false, over=false, moves=0, gameId=0, maxTile=0, undo=null, nextId=1;
+let grid, score=0, won=false, keep=false, over=false, moves=0, undos=0, gameId=0, maxTile=0, undo=null, nextId=1;
+const HINT_MOVES=5, hintEl=$('hint');
+// Crypto-grade randomness (OS entropy) for tile value and position.
+const rbuf=new Uint32Array(1);
+const rnd=()=>{crypto.getRandomValues(rbuf);return rbuf[0]/4294967296};
 let prefs=Object.assign({best:0,theme:'dark'}, load(PK)||{});
 let lb=Array.isArray(load(LK))?load(LK):[];
 const els=new Map(), dying=[]; let timer=0, lbOpen=false;
@@ -141,7 +149,7 @@ function each(f){for(let r=0;r<N;r++)for(let c=0;c<N;c++)if(grid[r][c])f(grid[r]
 function spawn(){
   const a=[];for(let r=0;r<N;r++)for(let c=0;c<N;c++)if(!grid[r][c])a.push([r,c]);
   if(!a.length)return null;
-  const p=a[Math.random()*a.length|0], t={id:nextId++,v:Math.random()<0.9?2:4,r:p[0],c:p[1]};
+  const p=a[Math.floor(rnd()*a.length)], t={id:nextId++,v:rnd()<0.9?2:4,r:p[0],c:p[1]};
   grid[p[0]][p[1]]=t;return t;
 }
 function canMove(){
@@ -155,7 +163,7 @@ function canMove(){
 function calcMax(){let m=0;each(t=>{if(t.v>m)m=t.v});return m}
 function snapshot(){
   const g=[];for(let r=0;r<N;r++)for(let c=0;c<N;c++)g.push(grid[r][c]?grid[r][c].v:0);
-  return {g,score,won,keep,over,moves,maxTile,id:gameId};
+  return {g,score,won,keep,over,moves,undos,maxTile,id:gameId};
 }
 function restore(s){
   fresh();
@@ -163,6 +171,7 @@ function restore(s){
   score=s.score|0; won=!!s.won; keep=!!s.keep; over=!!s.over; moves=s.moves|0; gameId=s.id||Date.now();
   maxTile=Math.max(s.maxTile|0,calcMax());
 }
+function updateHint(){hintEl.classList.toggle('gone',moves>=HINT_MOVES)}
 
 /* ---------- view ---------- */
 function pos(o,t){o.style.setProperty('--r',t.r);o.style.setProperty('--c',t.c)}
@@ -219,7 +228,7 @@ function move(dir){
   timer=setTimeout(flush,ANIM+20);
   moves++;
   if(gain){score+=gain;showAdd(gain)}
-  updateScore();
+  updateScore(); if(moves===HINT_MOVES)updateHint();
   let important=false;
   if(hi>maxTile){maxTile=hi;if(hi>=64)important=true}
   if(!won&&hi>=2048){won=true;important=true;showOverlay('win')}
@@ -228,23 +237,24 @@ function move(dir){
 }
 function doUndo(){
   if(!undo)return;
-  restore(undo); undo=null; undoBtn.disabled=true;
+  const u=undos+1;
+  restore(undo); undos=u; undo=null; undoBtn.disabled=true;
   renderAll(false); hideOverlay(); updateScore(); save();
 }
 function newGame(skipConfirm){
   if(!skipConfirm&&moves>0&&!over&&!confirm('Start a new game?\nThis one stays on the leaderboard.'))return;
   if(moves)record();
-  fresh(); score=0; won=false; keep=false; over=false; moves=0; gameId=Date.now(); undo=null; undoBtn.disabled=true;
+  fresh(); score=0; won=false; keep=false; over=false; moves=0; undos=0; gameId=Date.now(); undo=null; undoBtn.disabled=true;
   spawn(); spawn(); maxTile=calcMax();
-  renderAll(true); hideOverlay(); updateScore(); save();
+  renderAll(true); hideOverlay(); updateScore(); updateHint(); save();
 }
 
 /* ---------- persistence ---------- */
 function record(){
   if(!moves)return;
   let e=lb.find(x=>x.id===gameId);
-  if(!e){e={id:gameId,tile:0,score:0,moves:0};lb.push(e)}
-  e.tile=Math.max(e.tile,maxTile); e.score=Math.max(e.score,score); e.moves=Math.max(e.moves,moves); e.done=over;
+  if(!e){e={id:gameId,tile:0,score:0,moves:0,undos:0};lb.push(e)}
+  e.tile=Math.max(e.tile,maxTile); e.score=Math.max(e.score,score); e.moves=Math.max(e.moves,moves); e.undos=Math.max(e.undos|0,undos); e.done=over;
   lb.sort((a,b)=>b.tile-a.tile||b.score-a.score||a.id-b.id);
   if(lb.length>LB_MAX)lb.length=LB_MAX;
   store(LK,lb);
@@ -262,11 +272,11 @@ function openLb(){
   $('lbSub').textContent='Best tile ever: '+(best||'—')+'  ·  Best score: '+prefs.best;
   if(!lb.length){$('lbBody').innerHTML='<div class="empty">No games yet. Make a move!</div>'}
   else{
-    let h='<table><tr><th></th><th>TILE</th><th>SCORE</th><th>MOVES</th><th>DATE</th></tr>';
+    let h='<table><tr><th></th><th>TILE</th><th>SCORE</th><th class="c">MOVES</th><th class="c">UNDOS</th><th>DATE</th></tr>';
     lb.forEach((e,i)=>{
       const d=new Date(e.id), dv=e.tile>2048?'super':e.tile;
       h+='<tr><td class="n">'+(i+1)+'</td><td><span class="chip" data-v="'+dv+'">'+e.tile+'</span></td><td>'+e.score+
-         (e.id===gameId&&!over?'<span class="cur">● now</span>':'')+'</td><td>'+e.moves+'</td><td>'+d.toLocaleDateString(undefined,{month:'short',day:'numeric'})+'</td></tr>';
+         (e.id===gameId&&!over?'<span class="cur">● now</span>':'')+'</td><td class="c">'+e.moves+'</td><td class="c">'+(e.undos|0)+'</td><td>'+d.toLocaleDateString(undefined,{month:'numeric',day:'numeric'})+'</td></tr>';
     });
     $('lbBody').innerHTML=h+'</table>';
   }
@@ -286,24 +296,43 @@ function applyTheme(){document.documentElement.dataset.theme=prefs.theme;
   document.querySelector('meta[name=theme-color]').content=prefs.theme==='dark'?'#000000':'#faf8ef'}
 $('themeBtn').onclick=()=>{prefs.theme=prefs.theme==='dark'?'classic':'dark';applyTheme();store(PK,prefs)};
 
-// Swipe: fires as soon as the finger passes the threshold (snappier than waiting for touchend)
-let sx=0,sy=0,tracking=false;
-const TH=18;
+// Swipe is decided on thumb release, from where the thumb ends up.
+// Slide back near the start before lifting and nothing happens.
+let sx=0,sy=0,tracking=false,lastTap=0;
+const TH=20;
 document.addEventListener('touchstart',e=>{
   if(lbOpen||e.touches.length!==1){tracking=false;return}
   sx=e.touches[0].clientX;sy=e.touches[0].clientY;tracking=true;
 },{passive:true});
 document.addEventListener('touchmove',e=>{
-  if(lbOpen)return;
-  e.preventDefault();
-  if(!tracking||e.touches.length!==1)return;
-  const dx=e.touches[0].clientX-sx, dy=e.touches[0].clientY-sy, ax=Math.abs(dx), ay=Math.abs(dy);
-  if(Math.max(ax,ay)<TH)return;
-  tracking=false;
-  move(ax>ay?(dx>0?'right':'left'):(dy>0?'down':'up'));
+  if(e.touches.length!==1)tracking=false;           // second finger cancels the swipe
+  if(!lbOpen||e.touches.length>1)e.preventDefault(); // no scrolling, no pinch
 },{passive:false});
-document.addEventListener('touchend',()=>{tracking=false},{passive:true});
-document.addEventListener('gesturestart',e=>e.preventDefault());
+document.addEventListener('touchend',e=>{
+  const t=e.changedTouches[0];
+  if(tracking&&e.touches.length===0){
+    tracking=false;
+    const dx=t.clientX-sx, dy=t.clientY-sy, ax=Math.abs(dx), ay=Math.abs(dy);
+    if(Math.max(ax,ay)>=TH)move(ax>ay?(dx>0?'right':'left'):(dy>0?'down':'up'));
+  }
+  // Kill iOS double-tap zoom: swallow the second quick tap, but still press any button it hit.
+  const now=e.timeStamp;
+  if(now-lastTap<400){
+    e.preventDefault();
+    const b=e.target&&e.target.closest&&e.target.closest('button');
+    if(b&&!b.disabled)b.click();
+  }
+  lastTap=now;
+},{passive:false});
+document.addEventListener('touchcancel',()=>{tracking=false},{passive:true});
+['gesturestart','gesturechange','gestureend','dblclick'].forEach(n=>document.addEventListener(n,e=>e.preventDefault(),{passive:false}));
+// Safety net: if the page ever ends up zoomed, snap back to 1x.
+if(window.visualViewport){
+  const vm=document.querySelector('meta[name=viewport]'), base=vm.content;
+  visualViewport.addEventListener('resize',()=>{
+    if(visualViewport.scale>1.01){vm.content=base+', minimum-scale=1';setTimeout(()=>{vm.content=base},300)}
+  });
+}
 const KEYS={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',w:'up',s:'down',a:'left',d:'right',k:'up',j:'down',h:'left',l:'right'};
 document.addEventListener('keydown',e=>{
   if(e.metaKey||e.ctrlKey||e.altKey)return;
@@ -316,8 +345,8 @@ document.addEventListener('keydown',e=>{
 applyTheme();
 const saved=load(SK);
 if(saved&&Array.isArray(saved.g)&&saved.g.length===16&&saved.g.some(v=>v)){
-  restore(saved); undo=saved.undo||null; undoBtn.disabled=!undo;
-  renderAll(false); updateScore();
+  restore(saved); undos=saved.undos|0; undo=saved.undo||null; undoBtn.disabled=!undo;
+  renderAll(false); updateScore(); updateHint();
   if(over)showOverlay('over');else if(won&&!keep)showOverlay('win');
 }else newGame(true);
 
